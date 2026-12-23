@@ -68,8 +68,14 @@ cf-worker-config redeploy --wrangler-config wrangler.dev.jsonc --environment dev
   names declared in Wrangler. Setting `previews.vars.PREVIEW_AUTH_REQUIRED` to
   true also requires `CF_PREVIEW_SECRET_PREVIEW_AUTH_PASSWORD` for Preview runtime.
   Missing required values stop sync before any writes. Unmapped optional values
-  remain unchanged. After updating the base, sync lists deployed Previews and
-  rotates their secrets. A failed rotation is skipped only when a lookup of
+  remain unchanged. After updating the base, sync rotates deployed Previews.
+  A Preview without a deployment may have inherited old secrets at creation.
+  Wrangler cannot patch it yet. Sync names each affected Preview, finishes
+  the other runtime rotations and exits with an error before updating build
+  variables or queuing a build. Independent deployments can still run.
+  Keep them paused and recreate the affected Preview from the updated base
+  before its first deployment. If it has already deployed, rerun `sync-secrets`
+  to rotate it. A failed rotation is skipped only when a lookup of
   that Preview ID returns HTTP 404 with Cloudflare error code `10025`.
   Runtime updates require `CF_WRANGLER_PATH` pointing to an absolute, pinned
   Wrangler executable outside the application checkout. Values go through stdin.

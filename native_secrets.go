@@ -30,12 +30,12 @@ const (
 )
 
 type nativePreview struct {
-	ID        string          `json:"id"`
-	PreviewID string          `json:"preview_id"`
-	Branch    string          `json:"branch"`
-	AutoBuild *bool           `json:"auto_build"`
-	Name      string          `json:"name"`
-	Deployed  json.RawMessage `json:"deployed_on"`
+	ID         string     `json:"id"`
+	PreviewID  string     `json:"preview_id"`
+	Branch     string     `json:"branch"`
+	AutoBuild  *bool      `json:"auto_build"`
+	Name       string     `json:"name"`
+	DeployedOn *time.Time `json:"deployed_on"`
 }
 
 var previewID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -63,7 +63,7 @@ func (r *nativeRunner) listPreviews(ctx context.Context, runtime bool) ([]native
 			key := p.PreviewID
 			if runtime {
 				key = p.Name
-				if !previewID.MatchString(p.ID) || key == "" || strings.HasPrefix(key, "-") || strings.ContainsAny(key, "\x00\r\n") || p.Deployed == nil {
+				if !previewID.MatchString(p.ID) || key == "" || strings.HasPrefix(key, "-") || strings.ContainsAny(key, "\x00\r\n") {
 					return nil, fmt.Errorf("invalid runtime Preview metadata")
 				}
 			} else if !previewID.MatchString(key) || p.AutoBuild == nil || p.Branch == "" {
@@ -148,13 +148,16 @@ func (r *nativeRunner) syncSecrets(ctx context.Context, getenv func(string) stri
 			return fmt.Errorf("Preview base sync: %w", err)
 		}
 		// A Preview created before the base update inherits the old values.
-		active, err := r.listPreviews(ctx, true)
+		previews, err := r.listPreviews(ctx, true)
 		if err != nil {
 			return fmt.Errorf("listing Previews after base update: %w", err)
 		}
 		var failures []error
-		for _, p := range active {
-			if string(p.Deployed) == "null" {
+		for _, p := range previews {
+			if p.DeployedOn == nil {
+				// Wrangler can only patch an existing deployment.
+				failures = append(failures, fmt.Errorf(
+					"Preview %q has no deployment. Recreate it from the updated base before deploying, or rerun sync-secrets if it has since deployed", p.Name))
 				continue
 			}
 			if err := r.bulk(ctx, path, preview, "preview", "secret", "bulk", "--name", p.Name); err != nil {
