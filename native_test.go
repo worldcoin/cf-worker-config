@@ -296,6 +296,66 @@ echo "$1 $2 $3" >> "$0.log"
 	}
 }
 
+func TestPreviewRotationBeforeFirstDeployment(t *testing.T) {
+	tool := filepath.Join(t.TempDir(), "wrangler")
+	const script = `#!/bin/sh
+set -eu
+cat >/dev/null
+case "$1 $2" in
+  "preview base-config") echo base ;;
+  "preview secret") echo "$5" ;;
+  *) exit 1 ;;
+esac >> "$0.log"
+`
+	if err := os.WriteFile(tool, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &nativeConfig{previewAuthRequired: true, Worker: Worker{WorkerName: "site", Preview: Preview{Enabled: true}}}
+	r := nativeRunner{cfg: cfg, worker: NewClient("worker", "account"), builds: NewClient("builds", "account"), out: io.Discard}
+	env := map[string]string{"CF_PREVIEW_SECRET_PREVIEW_AUTH_PASSWORD": "updated", "CF_WRANGLER_PATH": tool}
+
+	// The same Preview exists before the base update and deploys before the retry.
+	const deployed = `"2026-01-01T00:00:00Z"`
+	for _, tc := range []struct {
+		name, deployment, wantLog string
+		wantFailure               bool
+	}{
+		{"pending", `,"deployed_on":null`, "base\nlive\n", true},
+		{"timestamp omitted", "", "base\nlive\n", true},
+		{"retry after deployment", `,"deployed_on":` + deployed, "base\nfeature\nlive\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(tool+".log", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			r.worker.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || !strings.HasSuffix(req.URL.Path, "/previews") {
+					t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
+				}
+				return jsonResponse(http.StatusOK, `{"success":true,"result":[
+					{"id":"branch-id","name":"feature"`+tc.deployment+`},
+					{"id":"live-id","name":"live","deployed_on":`+deployed+`}
+				]}`), nil
+			})
+			err := r.syncSecrets(t.Context(), func(k string) string { return env[k] })
+			if tc.wantFailure {
+				if err == nil || !strings.Contains(err.Error(), `Preview "feature" has no deployment`) {
+					t.Errorf("expected a named rotation failure, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			log, err := os.ReadFile(tool + ".log")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(log) != tc.wantLog {
+				t.Errorf("Wrangler calls = %q, want %q", log, tc.wantLog)
+			}
+		})
+	}
+}
+
 func TestRetryReads(t *testing.T) {
 	for _, tc := range []struct {
 		method string
