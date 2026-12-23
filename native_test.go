@@ -349,59 +349,88 @@ func TestSafePlan(t *testing.T) {
 	}
 }
 
-func TestApplyReenablesPreviews(t *testing.T) {
-	cfg := &nativeConfig{Worker: Worker{
-		WorkerName: "site", ProviderAccountName: "org", RepoName: "site", ProductionBranch: "main",
-		BuildCommand: "build", DeployCommand: "deploy", BuildVars: map[string]string{"NODE_VERSION": "24"},
-		Preview: Preview{Enabled: true, Command: "preview", BranchExcludes: []string{"prod", "promote-main-to-prod"}},
-	}}
-	var off bool
-	cfg.subdomain.Enabled = &off
-	r := nativeRunner{cfg: cfg, tag: "abc", out: io.Discard, worker: NewClient("worker", "account"), builds: NewClient("builds", "account")}
-	r.worker.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return jsonResponse(http.StatusOK, `{"success":true,"result":{"id":"abc","name":"site","subdomain":{"enabled":false}}}`), nil
-	})
-	var calls []string
-	r.builds.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		path := strings.TrimPrefix(req.URL.Path, "/client/v4/accounts/account/builds/workers/")
-		call := req.Method + " " + path
-		calls = append(calls, call)
-		switch call {
-		case "GET abc":
-			return jsonResponse(http.StatusOK, `{"success":true,"result":{
+func TestApplyPreviewExclusions(t *testing.T) {
+	const other = `{"preview_id":"keep","branch":"feature","auto_build":true}`
+	for _, tc := range []struct {
+		name                string
+		enabled             bool
+		previews, wantCalls string
+	}{
+		{
+			name: "existing previews after enabling",
+			previews: `[{"preview_id":"excluded","branch":"prod","auto_build":true},
+				{"preview_id":"disabled","branch":"promote-main-to-prod","auto_build":false},` + other + `]`,
+			wantCalls: "GET abc,PATCH abc,GET abc/previews,PATCH abc/previews/excluded",
+		},
+		{
+			name:      "missing previews when enabling",
+			previews:  "[]",
+			wantCalls: "GET abc,PATCH abc,GET abc/previews",
+		},
+		{
+			name:      "excluded preview was deleted",
+			enabled:   true,
+			previews:  "[" + other + "]",
+			wantCalls: "GET abc,GET abc/previews",
+		},
+		{
+			name:      "recreated preview gets disabled by its new ID",
+			enabled:   true,
+			previews:  `[{"preview_id":"new-id","branch":"prod","auto_build":true},` + other + `]`,
+			wantCalls: "GET abc,GET abc/previews,PATCH abc/previews/new-id",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &nativeConfig{Worker: Worker{
+				WorkerName: "site", ProviderAccountName: "org", RepoName: "site", ProductionBranch: "main",
+				BuildCommand: "build", DeployCommand: "deploy", BuildVars: map[string]string{"NODE_VERSION": "24"},
+				Preview: Preview{Enabled: true, Command: "preview", BranchExcludes: []string{"prod", "promote-main-to-prod"}},
+			}}
+			var off bool
+			cfg.subdomain.Enabled = &off
+			r := nativeRunner{cfg: cfg, tag: "abc", out: io.Discard, worker: NewClient("worker", "account"), builds: NewClient("builds", "account")}
+			r.worker.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"success":true,"result":{"id":"abc","name":"site","subdomain":{"enabled":false}}}`), nil
+			})
+			var calls []string
+			r.builds.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				path := strings.TrimPrefix(req.URL.Path, "/client/v4/accounts/account/builds/workers/")
+				call := req.Method + " " + path
+				calls = append(calls, call)
+				switch call {
+				case "GET abc":
+					return jsonResponse(http.StatusOK, `{"success":true,"result":{
     "git_repository":{"provider_type":"github","provider_account_name":"org","repo_name":"site","branch":"main"},
     "production_settings":{"build_command":"build","deploy_command":"deploy","environment_variables":{"NODE_VERSION":{"value":"24"}}},
-    "previews_enabled":false,
+    "previews_enabled":`+strconv.FormatBool(tc.enabled)+`,
     "previews_base_config":{"build_command":"build","deploy_command":"preview","build_token_uuid":"token-id","environment_variables":{"NODE_VERSION":{"value":"24"}}}
    }}`), nil
-		case "GET abc/previews":
-			return jsonResponse(http.StatusOK, `{"success":true,"result":[
-    {"preview_id":"excluded","branch":"prod","auto_build":true},
-    {"preview_id":"disabled","branch":"promote-main-to-prod","auto_build":false},
-    {"preview_id":"keep","branch":"feature","auto_build":true}
-   ]}`), nil
-		case "PATCH abc", "PATCH abc/previews/excluded":
-			var patch map[string]bool
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
+				case "GET abc/previews":
+					return jsonResponse(http.StatusOK, `{"success":true,"result":`+tc.previews+`}`), nil
+				case "PATCH abc", "PATCH abc/previews/excluded", "PATCH abc/previews/new-id":
+					var patch map[string]bool
+					if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
+						t.Fatal(err)
+					}
+					key, want := "previews_enabled", true
+					if path != "abc" {
+						key, want = "auto_build", false
+					}
+					if got, ok := patch[key]; !ok || got != want || len(patch) != 1 {
+						t.Fatalf("unexpected patch %v", patch)
+					}
+				default:
+					t.Fatalf("unexpected call %s", call)
+				}
+				return jsonResponse(http.StatusOK, `{"success":true}`), nil
+			})
+			if err := r.execute(t.Context(), "apply", commandFlags{TriggerBuild: &off}, os.Getenv); err != nil {
 				t.Fatal(err)
 			}
-			key, want := "previews_enabled", true
-			if path != "abc" {
-				key, want = "auto_build", false
+			if strings.Join(calls, ",") != tc.wantCalls {
+				t.Fatalf("unexpected call order %v", calls)
 			}
-			if got, ok := patch[key]; !ok || got != want || len(patch) != 1 {
-				t.Fatalf("unexpected patch %v", patch)
-			}
-		default:
-			t.Fatalf("unexpected call %s", call)
-		}
-		return jsonResponse(http.StatusOK, `{"success":true}`), nil
-	})
-	if err := r.execute(t.Context(), "apply", commandFlags{TriggerBuild: &off}, os.Getenv); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(calls, ",") != "GET abc,PATCH abc,GET abc/previews,PATCH abc/previews/excluded" {
-		t.Fatalf("unexpected call order %v", calls)
+		})
 	}
 }
 

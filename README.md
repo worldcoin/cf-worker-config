@@ -57,8 +57,10 @@ cf-worker-config redeploy --wrangler-config wrangler.dev.jsonc --environment dev
 - `apply` updates managed settings, including existing Previews when changing
   the Preview base. It disables automatic builds on existing Previews for
   `prod` and `promote-main-to-prod`, including on the run that enables Previews.
-  Production settings, subdomain or binding
-  drift queues a build unless `--trigger-build=false` is set.
+  If either Preview is missing or was deleted, the [first push](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#manage-previews)
+  can create it and trigger a build. Automatic builds continue until a later
+  `apply` disables them. Keep Preview builds off if those branches must never build.
+  Production settings, subdomain or binding drift queues a build unless `--trigger-build=false` is set.
 - `sync-secrets` reads `CF_SECRET_<NAME>` only for `build_secrets` and
   `secrets.required`. Supply separate `CF_PREVIEW_SECRET_<NAME>` mappings for
   Preview values. A name declared in both lists is synced to both destinations.
