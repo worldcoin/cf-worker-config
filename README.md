@@ -242,18 +242,23 @@ This is a small single-purpose CLI, so the Go code is intentionally flat and use
 one `package main`:
 
 ```
-main.go          entrypoint
-cli.go           command parsing and dispatch
-config.go        cf-worker-config.json loading and validation
-cloudflare.go    Cloudflare/GitHub HTTP client
-reconciler.go    legacy trigger reconciliation
-wrangler.go      Wrangler and npm configuration
-native.go        native Workers Builds plan, apply and redeploy
-native_http.go   bounded retries for native reads
-native_secrets.go  Preview listing and secret synchronization
+main.go              entrypoint
+cli.go               command parsing and dispatch
+config.go            cf-worker-config.json loading and validation
+cloudflare.go        Cloudflare/GitHub HTTP client
+reconciler.go        legacy trigger reconciliation
+wrangler.go          Wrangler and npm configuration
+native.go            native Workers Builds plan, apply and redeploy
+native_http.go       bounded retries for native reads
+native_secrets.go    Preview listing and secret synchronization
+wrangler_process.go  Wrangler process group and cancellation
 ```
 
 ## Build
+
+Use Go 1.27.5 or later and target a Unix-compatible system such as Linux or
+macOS. The CLI uses Unix process groups to stop Wrangler and its child
+processes together when a secret sync is cancelled.
 
 ```bash
 go build -o cf-worker-config .
