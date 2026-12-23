@@ -1,5 +1,6 @@
 cf-worker-config
 cf-worker-config.json
+/tools/wrangler/node_modules/
 
 # IntelliJ / GoLand
 .idea/
