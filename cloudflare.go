@@ -22,6 +22,7 @@ const (
 
 	// Cloudflare API error codes.
 	cfErrWorkerNotDeployed = 10007 // Worker exists but has no deployments
+	cfErrPreviewNotFound   = 10025 // Preview no longer exists
 	cfErrNoWorkerVersions  = 10222 // Worker exists but no versions uploaded yet
 )
 

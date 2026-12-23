@@ -222,12 +222,16 @@ func TestPreviewRotation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		lookup int
+		body   string
 		fail   bool
 	}{
-		{"success", 0, false},
-		{"deleted", http.StatusNotFound, false},
-		{"still present", http.StatusOK, true},
-		{"unable to verify deletion", http.StatusForbidden, true},
+		{"success", 0, "", false},
+		{"deleted", http.StatusNotFound, `{"success":false,"errors":[{"code":10025}]}`, false},
+		{"proxy error", http.StatusNotFound, "<html>Not Found</html>", true},
+		{"unrelated error", http.StatusNotFound, `{"success":false,"errors":[{"code":10007}]}`, true},
+		{"ambiguous error", http.StatusNotFound, `{"success":false,"errors":[{"code":10025},{"code":10007}]}`, true},
+		{"still present", http.StatusOK, `{"success":true,"result":{}}`, true},
+		{"unable to verify deletion", http.StatusForbidden, `{"success":false,"errors":[{"code":10025}]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -263,10 +267,7 @@ echo "$1 $2 $3" >> "$0.log"
 					t.Fatal("unexpected Preview lookup")
 				}
 				checked = true
-				if tc.lookup == http.StatusOK {
-					return jsonResponse(http.StatusOK, `{"success":true,"result":{}}`), nil
-				}
-				return jsonResponse(tc.lookup, `{"success":false,"errors":[{"code":123}]}`), nil
+				return jsonResponse(tc.lookup, tc.body), nil
 			})
 			r.builds.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				patched = true

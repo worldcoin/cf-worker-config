@@ -163,8 +163,8 @@ func (r *nativeRunner) syncSecrets(ctx context.Context, getenv func(string) stri
 				}
 				endpoint := r.worker.cfURL("workers", "workers", cfg.WorkerName, "previews", p.ID)
 				lookup := nativeRequest(ctx, r.worker, http.MethodGet, endpoint, nil, nil)
-				var api *apiError
-				if errors.As(lookup, &api) && api.StatusCode == http.StatusNotFound {
+				if api, ok := errors.AsType[*apiError](lookup); ok && api.StatusCode == http.StatusNotFound &&
+					len(api.Errors) == 1 && api.Errors[0].Code == cfErrPreviewNotFound {
 					_, _ = fmt.Fprintf(r.out, "Skipped deleted Preview %q.\n", p.Name)
 					continue
 				}
