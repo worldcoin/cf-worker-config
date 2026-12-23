@@ -22,6 +22,7 @@ const (
 
 	// Cloudflare API error codes.
 	cfErrWorkerNotDeployed = 10007 // Worker exists but has no deployments
+	cfErrPreviewNotFound   = 10025 // Preview no longer exists
 	cfErrNoWorkerVersions  = 10222 // Worker exists but no versions uploaded yet
 )
 
@@ -512,17 +513,24 @@ func (c *Client) doJSON(ctx context.Context, method, apiURL string, body any, re
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		// Proxies may return large HTML pages instead of a Cloudflare envelope.
+		const maxErrorBody = 64 << 10
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		if err != nil {
+			return fmt.Errorf("reading HTTP %d error: %w", resp.StatusCode, err)
+		}
+		api := &apiError{StatusCode: resp.StatusCode}
+		var envelope cfEnvelope
+		if json.Unmarshal(data, &envelope) == nil {
+			api.Errors = envelope.Errors
+		}
+		return api
+	}
+
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("reading response body: %w", err)
-	}
-
-	if resp.StatusCode >= http.StatusMultipleChoices {
-		var envelope cfEnvelope
-		if err := json.Unmarshal(respBody, &envelope); err == nil && len(envelope.Errors) > 0 {
-			return &apiError{StatusCode: resp.StatusCode, Errors: envelope.Errors}
-		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var envelope cfEnvelope

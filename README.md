@@ -13,7 +13,72 @@ Manages the gap between Terraform (infra) and wrangler.jsonc (runtime):
 - **Post-apply builds** — queues a Workers Build after reconciliation
 - **Drift detection** — `plan --fail-on-drift` for scheduled CI checks
 
-## Config
+## Native Worker Previews with Wrangler
+
+Run from the application repository root. This opt-in mode uses an existing
+Workers Builds connection. It reads a dedicated Wrangler JSON or JSONC file
+and package.json. It requires no cf-worker-config.json and executes no npm scripts
+on the runner. A legacy branch trigger blocks native operations. Migrating it in
+Cloudflare is irreversible and must be reviewed separately.
+
+| Environment | Branch | Build and deploy scripts | Preview |
+| --- | --- | --- | --- |
+| dev | main | `build:cf` and `deploy:cf` | A `previews` object enables `deploy:cf:preview`, which must invoke `wrangler preview` |
+| prod | prod | `build:cf:prod` and `deploy:cf:prod` | Omit `previews` |
+
+Node version comes from `.nvmrc`, then `.node-version`, then the leading major
+of `engines.node`. The build root is `.` and the include pattern is `*`.
+
+The trusted caller must restrict the repository, environment, ref and checkout
+before granting access. Supply `GITHUB_REPOSITORY`, `CLOUDFLARE_ACCOUNT_ID` and
+the authorized immutable `CLOUDFLARE_WORKER_TAG` from trusted settings.
+Use a scoped `CLOUDFLARE_WORKER_TOKEN` for Worker operations and a distinct
+user-owned `CLOUDFLARE_BUILDS_TOKEN` for Builds. The CLI verifies the Worker
+identity before calling Builds and checks the connected GitHub repository.
+For native Previews, configure the Preview build token in Cloudflare first.
+The CLI requires an existing Preview token UUID and leaves token selection to
+the operator. It never copies the parent build token into Preview settings.
+
+Only GET requests are retried, at most twice within the client timeout, with
+exponential backoff, jitter and support for Retry-After. Writes are sent once.
+
+```bash
+cf-worker-config plan --wrangler-config wrangler.dev.jsonc --environment dev --fail-on-drift
+cf-worker-config apply --wrangler-config wrangler.dev.jsonc --environment dev
+cf-worker-config sync-secrets --wrangler-config wrangler.dev.jsonc --environment dev
+cf-worker-config redeploy --wrangler-config wrangler.dev.jsonc --environment dev
+```
+
+- `plan` audits build settings, Node version, subdomain flags and declared
+  binding metadata for assets, images, R2, Durable Objects, services, KV, D1 and vars.
+  Service checks include the entrypoint. KV and D1 checks compare resource IDs when declared in Wrangler.
+  It reports individual field changes and redacts remote commands and secret
+  values. Only changed fields are patched, preserving unrelated Preview overrides.
+- `apply` updates managed settings, including existing Previews when changing
+  the Preview base. It disables automatic builds on existing Previews for
+  `prod` and `promote-main-to-prod`, including on the run that enables Previews.
+  If either Preview is missing or was deleted, the [first push](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#manage-previews)
+  can create it and trigger a build. Automatic builds continue until a later
+  `apply` disables them. Keep Preview builds off if those branches must never build.
+  Production settings, subdomain or binding drift queues a build unless `--trigger-build=false` is set.
+- `sync-secrets` reads `CF_SECRET_<NAME>` only for `build_secrets` and
+  `secrets.required`. Supply separate `CF_PREVIEW_SECRET_<NAME>` mappings for
+  Preview values. A name declared in both lists is synced to both destinations.
+  List required Preview mappings in `CF_REQUIRED_PREVIEW_SECRETS` as space-separated
+  names declared in Wrangler. Setting `previews.vars.PREVIEW_AUTH_REQUIRED` to
+  true also requires `CF_PREVIEW_SECRET_PREVIEW_AUTH_PASSWORD` for Preview runtime.
+  Missing required values stop sync before any writes. Unmapped optional values
+  remain unchanged. After updating the base, sync lists deployed Previews and
+  rotates their secrets. A failed rotation is skipped only when a lookup of
+  that Preview ID returns HTTP 404 with Cloudflare error code `10025`.
+  Runtime updates require `CF_WRANGLER_PATH` pointing to an absolute, pinned
+  Wrangler executable outside the application checkout. Values go through stdin.
+  Sync queues a build after successful updates. Use `apply` to update `NODE_VERSION`.
+- `redeploy` queues the checked-out Git commit. Operations can partially succeed.
+  Review the build history before retrying. Re-run `plan` after a failed apply
+  and use `redeploy` if the configuration already matches but no build was queued.
+
+## Legacy trigger configuration
 
 Create a `cf-worker-config.json` in your repo. This is strict JSON, not JSONC:
 
@@ -88,9 +153,9 @@ partial glob patterns such as `promote-*-to-prod` are not supported by the
 Workers Builds API.
 
 The config parser uses Go's standard `encoding/json` with unknown fields rejected.
-This keeps the tool dependency-free and catches typos in config keys.
+Wrangler JSONC files use the pinned hujson module for comments and trailing commas.
 
-## Auth
+## Legacy authentication
 
 Requires `CLOUDFLARE_API_TOKEN` with:
 - `Workers Builds Configuration: Edit`
@@ -99,7 +164,7 @@ Requires `CLOUDFLARE_API_TOKEN` with:
 
 This must be a **user-scoped** token (CF limitation for Builds API).
 
-## Commands
+## Legacy commands
 
 ```bash
 # Show what would change
@@ -177,16 +242,24 @@ This is a small single-purpose CLI, so the Go code is intentionally flat and use
 one `package main`:
 
 ```
-main.go          entrypoint
-cli.go           command parsing and dispatch
-config.go        cf-worker-config.json loading and validation
-cloudflare.go    Cloudflare/GitHub HTTP client
-reconciler.go    plan/apply/status logic
+main.go              entrypoint
+cli.go               command parsing and dispatch
+config.go            cf-worker-config.json loading and validation
+cloudflare.go        Cloudflare/GitHub HTTP client
+reconciler.go        legacy trigger reconciliation
+wrangler.go          Wrangler and npm configuration
+native.go            native Workers Builds plan, apply and redeploy
+native_http.go       bounded retries for native reads
+native_secrets.go    Preview listing and secret synchronization
+wrangler_process.go  Wrangler process group and cancellation
 ```
 
 ## Build
 
+Use Go 1.27.5 or later and target a Unix-compatible system such as Linux or
+macOS. The CLI uses Unix process groups to stop Wrangler and its child
+processes together when a secret sync is cancelled.
+
 ```bash
-cd scripts/cf-worker-config
 go build -o cf-worker-config .
 ```

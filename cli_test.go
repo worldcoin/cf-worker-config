@@ -101,8 +101,7 @@ func TestRunUsageAndValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			var stdout, stderr bytes.Buffer
 			getenv := func(key string) string {
 				return tt.env[key]
 			}
@@ -163,7 +162,8 @@ func TestResolveBuildRefFromGitHubPullRequestEvent(t *testing.T) {
 	}
 }
 
-func TestResolveBuildCommitPrefersCheckoutHead(t *testing.T) {
+func initTestCheckout(t *testing.T) string {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	runGit(t, "init")
 	runGit(t, "config", "user.email", "test@example.com")
@@ -173,11 +173,18 @@ func TestResolveBuildCommitPrefersCheckoutHead(t *testing.T) {
 	}
 	runGit(t, "add", "README.md")
 	runGit(t, "commit", "-m", "initial")
-	head := gitCurrentCommitHash()
+	head, err := gitCurrentCommitHash(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if head == "" {
 		t.Fatalf("git HEAD is empty")
 	}
+	return head
+}
 
+func TestResolveBuildCommitPrefersCheckoutHead(t *testing.T) {
+	head := initTestCheckout(t)
 	eventPath := filepath.Join(t.TempDir(), "event.json")
 	if err := os.WriteFile(eventPath, []byte(`{
 		"pull_request": {

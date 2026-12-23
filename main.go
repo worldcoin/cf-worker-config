@@ -11,12 +11,25 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 )
 
+const (
+	exitInterrupt  = 130
+	exitTerminated = 143
+)
+
 func main() {
 	if err := Run(os.Args[1:]); err != nil {
+		switch {
+		case errors.Is(err, errTerminated):
+			os.Exit(exitTerminated)
+		case errors.Is(err, context.Canceled):
+			os.Exit(exitInterrupt)
+		}
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
