@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -221,7 +220,7 @@ func wranglerExecutable(path string) (string, error) {
 		return "", fmt.Errorf("checking Wrangler executable: %w", err)
 	}
 	const worldWritable = 0o002
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&worldWritable != 0) {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&worldWritable != 0 {
 		return "", fmt.Errorf("%s must point to a regular file without world write permission", wranglerPathEnvVar)
 	}
 	return resolved, nil
