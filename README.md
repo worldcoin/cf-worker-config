@@ -78,20 +78,6 @@ cf-worker-config redeploy --wrangler-config wrangler.dev.jsonc --environment dev
   Review the build history before retrying. Re-run `plan` after a failed apply
   and use `redeploy` if the configuration already matches but no build was queued.
 
-### Install Wrangler for secret sync
-
-From the CLI checkout, run the following with Node.js 24. Keep this checkout
-outside the application repository.
-
-```bash
-cd tools/wrangler
-npm ci --ignore-scripts --no-audit --no-fund
-export CF_WRANGLER_PATH="$PWD/node_modules/.bin/wrangler"
-```
-
-Return to the application root to run `sync-secrets`. When upgrading Wrangler,
-review and commit both `tools/wrangler/package.json` and its lockfile together.
-
 ## Legacy trigger configuration
 
 Create a `cf-worker-config.json` in your repo. This is strict JSON, not JSONC:
